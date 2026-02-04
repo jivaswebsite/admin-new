@@ -249,12 +249,10 @@ function AdminDashboard({ user, onLogout }) {
       // Upload images first
       const uploadedImages = [];
       for (const image of formData.images) {
-        // Existing Cloudinary URL
+        // Existing Cloudinary URL or local URL
         if (image.cloudinaryUrl) {
-          uploadedImages.push({ url: image.cloudinaryUrl });
-        }
-        // New file being uploaded
-        else if (image.file) {
+          uploadedImages.push(image.cloudinaryUrl);
+        } else if (image.file) {
           // Simulate upload progress
           for (let i = 0; i <= 100; i += 10) {
             await new Promise((resolve) => setTimeout(resolve, 100));
@@ -264,11 +262,11 @@ function AdminDashboard({ user, onLogout }) {
           // In a real app, you'd upload to Cloudinary here
           // For now, create a local URL
           const localUrl = URL.createObjectURL(image.file);
-          uploadedImages.push({ url: localUrl, local: true });
+          uploadedImages.push(localUrl);
         }
         // Existing local URL from editing
         else if (image.localUrl && image.isExisting) {
-          uploadedImages.push({ url: image.localUrl, local: true });
+          uploadedImages.push(image.localUrl);
         }
       }
 
@@ -429,11 +427,15 @@ function AdminDashboard({ user, onLogout }) {
       subtitle: program.subtitle || "",
       body: program.body || "",
       images:
-        program.images?.map((img) => ({
-          localUrl: img.url,
-          cloudinaryUrl: img.local ? null : img.url,
-          isExisting: true,
-        })) || [],
+        program.images?.map((img) => {
+          // Handle both string and object formats
+          const url = typeof img === "string" ? img : img.url;
+          return {
+            localUrl: url,
+            cloudinaryUrl: url,
+            isExisting: true,
+          };
+        }) || [],
       type: program.type || "article",
       isShowed: program.isShowed ?? true,
     });
@@ -450,6 +452,9 @@ function AdminDashboard({ user, onLogout }) {
   };
 
   const getImageUrl = (image) => {
+    if (!image) return "";
+    // Handle string format
+    if (typeof image === "string") return image;
     return image?.url || image?.localUrl || "";
   };
 
@@ -628,6 +633,9 @@ function AdminDashboard({ user, onLogout }) {
 function ProgramCard({ program, onEdit, onDelete, onPreview, formatDate }) {
   const getImageUrl = (images) => {
     if (!images || images.length === 0) return null;
+    // Handle array of strings: ["url1", "url2"]
+    if (typeof images[0] === "string") return images[0];
+    // Handle array of objects: [{ url: "..." }, ...]
     return images[0]?.url || images[0]?.localUrl || null;
   };
 
@@ -993,6 +1001,9 @@ function ProgramForm({
 function ProgramPreview({ program, onClose, formatDate }) {
   const getImageUrl = (images) => {
     if (!images || images.length === 0) return null;
+    // Handle array of strings: ["url1", "url2"]
+    if (typeof images[0] === "string") return images[0];
+    // Handle array of objects: [{ url: "..." }, ...]
     return images[0]?.url || images[0]?.localUrl || null;
   };
 
