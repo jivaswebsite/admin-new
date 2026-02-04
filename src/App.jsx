@@ -460,9 +460,11 @@ function AdminDashboard({ user, onLogout }) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
           <div className="flex items-center justify-between">
             <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-3">
-              <div className="p-2 bg-blue-600 rounded-lg">
-                <FileText className="w-6 h-6 text-white" />
-              </div>
+              <img
+                src="https://res.cloudinary.com/dwcbcgccc/image/upload/v1740655534/image/ocguurf6c60hmpb6t1js.png"
+                alt="Logo"
+                className="w-10 h-10 object-contain"
+              />
               <span>Program Admin</span>
             </h1>
             <div className="flex items-center gap-3">
