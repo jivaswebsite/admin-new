@@ -3,15 +3,14 @@ import { initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 
-// Replace with your Firebase config
 const firebaseConfig = {
-  apiKey: "AIzaSyAQU13880uL18DPPYU2DBm0-JVxD30H5js",
-  authDomain: "pola-backend.firebaseapp.com",
-  projectId: "pola-backend",
-  storageBucket: "pola-backend.firebasestorage.app",
-  messagingSenderId: "632464881519",
-  appId: "1:632464881519:web:a7f6649c5101f0adfe9a9a",
-  measurementId: "G-JJBD06QBT5",
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  measurementId: import.meta.env.VITE_FIREBASE_MEASUREMENT_ID,
 };
 
 // Initialize Firebase
