@@ -12,7 +12,9 @@ import {
   startAfter,
   serverTimestamp,
 } from "firebase/firestore";
-import { db } from "./lib/firebase";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import imageCompression from "browser-image-compression";
+import { db, auth } from "./lib/firebase";
 import "./App.css";
 import Login from "./Login";
 import {
@@ -38,35 +40,52 @@ const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
 const PAGE_SIZE = 10;
 
 const PROGRAM_TYPES = [
-  { value: "article", label: "Article" },
-  { value: "portofolio", label: "Portfolio" },
-  { value: "blog", label: "Blog" },
-  { value: "news", label: "News" },
-  { value: "press-release", label: "Press Release" },
+  { value: "article", label: "Insight / Artikel" },
+  { value: "about-us", label: "Tentang Kami (About Us)" },
+  { value: "publication", label: "Publikasi (Report)" },
+  { value: "program", label: "Program Kami" },
 ];
 
 // ============= Main App Component =============
 function App() {
   const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
 
-  // Check for existing session
+  // Listen for Firebase Auth state changes
   useEffect(() => {
-    const token = localStorage.getItem("adminToken");
-    const storedUser = localStorage.getItem("adminUser");
-    if (token && storedUser) {
-      setUser(JSON.parse(storedUser));
-    }
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser) {
+        setUser(currentUser);
+      } else {
+        setUser(null);
+      }
+      setAuthLoading(false);
+    });
+
+    // Cleanup subscription on unmount
+    return () => unsubscribe();
   }, []);
 
   const handleLogin = (userData) => {
     setUser(userData);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("adminToken");
-    localStorage.removeItem("adminUser");
-    setUser(null);
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      setUser(null);
+    } catch (error) {
+      console.error("Error signing out:", error);
+    }
   };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
+      </div>
+    );
+  }
 
   if (!user) {
     return <Login onLogin={handleLogin} />;
@@ -111,91 +130,63 @@ function AdminDashboard({ user, onLogout }) {
       try {
         setLoading(true);
 
-        let q = query(
-          collection(db, "PolaPrograms"),
-          orderBy("createdAt", "desc"),
-        );
+        const articlesRef = collection(db, "Articles");
+        const programsRef = collection(db, "Programs");
 
-        if (!reset && lastDoc) {
-          q = query(q, startAfter(lastDoc), limit(PAGE_SIZE));
-        } else {
-          q = query(q, limit(PAGE_SIZE));
+        // Simple fetch all for now since we're merging manually
+        // In a larger app, you'd use a more complex pagination strategy
+        const [articlesSnap, programsSnap] = await Promise.all([
+          getDocs(query(articlesRef, orderBy("createdAt", "desc"))),
+          getDocs(query(programsRef, orderBy("createdAt", "desc")))
+        ]);
+
+        const allArticles = articlesSnap.docs.map(doc => ({ 
+          id: doc.id, 
+          _collection: "Articles",
+          ...doc.data() 
+        }));
+        const allPrograms = programsSnap.docs.map(doc => ({ 
+          id: doc.id, 
+          _collection: "Programs",
+          ...doc.data() 
+        }));
+
+        let merged = [...allArticles, ...allPrograms];
+
+        // Apply sorting
+        merged.sort((a, b) => {
+          const dateA = a.createdAt?.toDate?.() || new Date(0);
+          const dateB = b.createdAt?.toDate?.() || new Date(0);
+          return dateB - dateA;
+        });
+
+        // Apply filters
+        if (searchTerm) {
+          const searchLower = searchTerm.toLowerCase();
+          merged = merged.filter(p => 
+            p.title?.toLowerCase().includes(searchLower) ||
+            p.subtitle?.toLowerCase().includes(searchLower) ||
+            p.body?.toLowerCase().includes(searchLower)
+          );
         }
 
-        const snapshot = await getDocs(q);
-
-        if (reset) {
-          const filtered = snapshot.docs
-            .filter((doc) => {
-              const p = doc.data();
-              if (searchTerm) {
-                const searchLower = searchTerm.toLowerCase();
-                return (
-                  p.title?.toLowerCase().includes(searchLower) ||
-                  p.subtitle?.toLowerCase().includes(searchLower) ||
-                  p.body?.toLowerCase().includes(searchLower)
-                );
-              }
-              return true;
-            })
-            .filter((doc) => {
-              if (selectedType && selectedType !== "all") {
-                return doc.data().type === selectedType;
-              }
-              return true;
-            })
-            .map((doc) => ({ id: doc.id, ...doc.data() }));
-
-          setPrograms(filtered);
-        } else {
-          const filtered = snapshot.docs
-            .filter((doc) => {
-              const p = doc.data();
-              if (searchTerm) {
-                const searchLower = searchTerm.toLowerCase();
-                return (
-                  p.title?.toLowerCase().includes(searchLower) ||
-                  p.subtitle?.toLowerCase().includes(searchLower) ||
-                  p.body?.toLowerCase().includes(searchLower)
-                );
-              }
-              return true;
-            })
-            .filter((doc) => {
-              if (selectedType && selectedType !== "all") {
-                return doc.data().type === selectedType;
-              }
-              return true;
-            })
-            .map((doc) => ({ id: doc.id, ...doc.data() }));
-
-          if (reset) {
-            setPrograms(filtered);
-          } else {
-            setPrograms((prev) => [...prev, ...filtered]);
-          }
+        if (selectedType && selectedType !== "all") {
+          merged = merged.filter(p => p.type === selectedType);
         }
 
-        setLastDoc(snapshot.docs[snapshot.docs.length - 1]);
-        setHasMore(snapshot.docs.length === PAGE_SIZE);
-
-        if (reset) {
-          const countQuery = query(collection(db, "PolaPrograms"));
-          const countSnapshot = await getDocs(countQuery);
-          setTotalCount(countSnapshot.size);
-        }
+        setPrograms(merged);
+        setTotalCount(merged.length);
+        setHasMore(false); // Disable pagination for merged fetch for simplicity
       } catch (error) {
         console.error("Error fetching programs:", error);
-        if (reset) {
-          setPrograms([]);
-          setTotalCount(0);
-        }
+        setPrograms([]);
+        setTotalCount(0);
         setHasMore(false);
       } finally {
         setLoading(false);
       }
     },
-    [searchTerm, selectedType, lastDoc],
+    [searchTerm, selectedType],
   );
 
   useEffect(() => {
@@ -248,23 +239,48 @@ function AdminDashboard({ user, onLogout }) {
 
       // Upload images first
       const uploadedImages = [];
-      for (const image of formData.images) {
-        // Existing Cloudinary URL or local URL
+      const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME;
+      const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET;
+
+      for (let index = 0; index < formData.images.length; index++) {
+        const image = formData.images[index];
+        // Existing Cloudinary URL
         if (image.cloudinaryUrl) {
           uploadedImages.push(image.cloudinaryUrl);
         } else if (image.file) {
-          // Simulate upload progress
-          for (let i = 0; i <= 100; i += 10) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            setUploadProgress(i);
+          if (!cloudName || !uploadPreset) {
+             throw new Error("Cloudinary configuration is missing. Harap isi VITE_CLOUDINARY_CLOUD_NAME dan VITE_CLOUDINARY_UPLOAD_PRESET di file .env");
           }
 
-          // In a real app, you'd upload to Cloudinary here
-          // For now, create a local URL
-          const localUrl = URL.createObjectURL(image.file);
-          uploadedImages.push(localUrl);
+          // Real upload to Cloudinary
+          const uploadData = new FormData();
+          uploadData.append("file", image.file);
+          uploadData.append("upload_preset", uploadPreset);
+
+          try {
+            const response = await fetch(
+              `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
+              {
+                method: "POST",
+                body: uploadData,
+              }
+            );
+
+            if (!response.ok) {
+              throw new Error("Failed to upload image to Cloudinary");
+            }
+
+            const data = await response.json();
+            uploadedImages.push(data.secure_url);
+            
+            // Update progress based on completed files
+            setUploadProgress(Math.round(((index + 1) / formData.images.length) * 100));
+          } catch (uploadErr) {
+            console.error("Cloudinary upload error:", uploadErr);
+            throw uploadErr;
+          }
         }
-        // Existing local URL from editing
+        // Existing local URL from editing (should technically always have cloudinaryUrl but fallback)
         else if (image.localUrl && image.isExisting) {
           uploadedImages.push(image.localUrl);
         }
@@ -281,14 +297,27 @@ function AdminDashboard({ user, onLogout }) {
         updatedAt: serverTimestamp(),
       };
 
+      // Determine which collection to use
+      const targetCollection = formData.type === "program" ? "Programs" : "Articles";
+
       if (editingProgram) {
-        await updateDoc(
-          doc(db, "PolaPrograms", editingProgram.id),
-          programData,
-        );
+        // If the type changed such that it belongs in a different collection, 
+        // we might need to delete from the old and add to the new.
+        // For now, assume researchers mostly edit within the same type category.
+        const sourceCollection = editingProgram._collection || "Articles";
+        
+        if (sourceCollection !== targetCollection) {
+           await deleteDoc(doc(db, sourceCollection, editingProgram.id));
+           await addDoc(collection(db, targetCollection), programData);
+        } else {
+           await updateDoc(
+             doc(db, targetCollection, editingProgram.id),
+             programData,
+           );
+        }
         console.log("Program updated successfully");
       } else {
-        await addDoc(collection(db, "PolaPrograms"), programData);
+        await addDoc(collection(db, targetCollection), programData);
         console.log("Program created successfully");
       }
 
@@ -297,9 +326,19 @@ function AdminDashboard({ user, onLogout }) {
       fetchPrograms(true);
     } catch (error) {
       console.error("Error saving program:", error);
+      let errorMessage = "Failed to save program. Please try again.";
+      
+      if (error.message.includes("Cloudinary")) {
+        errorMessage = `Cloudinary Error: ${error.message}`;
+      } else if (error.code === "permission-denied") {
+        errorMessage = "Firestore Permission Denied. Periksa 'Rules' di Firebase Console Anda.";
+      } else if (error.message) {
+        errorMessage = `Error: ${error.message}`;
+      }
+
       setFormErrors((prev) => ({
         ...prev,
-        submit: "Failed to save program. Please try again.",
+        submit: errorMessage,
       }));
     } finally {
       setUploading(false);
@@ -308,9 +347,10 @@ function AdminDashboard({ user, onLogout }) {
   };
 
   // ============= Delete Handler =============
-  const handleDelete = async (programId) => {
+  const handleDelete = async (program) => {
     try {
-      await deleteDoc(doc(db, "PolaPrograms", programId));
+      const targetCollection = program._collection || "Articles";
+      await deleteDoc(doc(db, targetCollection, program.id));
       console.log("Program deleted successfully");
       setDeleteConfirm(null);
       fetchPrograms(true);
@@ -322,41 +362,73 @@ function AdminDashboard({ user, onLogout }) {
   // ============= Image Upload Handler =============
   const handleImageUpload = async (e) => {
     const files = Array.from(e.target.files);
+    if (!files.length) return;
 
-    if (files.length === 0) return;
+    // Validate size and type first
+    const validFiles = files.filter((file) => {
+       if (file.size > 10 * 1024 * 1024) {
+          setFormErrors((prev) => ({
+             ...prev,
+             images: `File ${file.name} is too large. Maximum size is 10MB before compression.`,
+          }));
+          return false;
+       }
+       if (!file.type.startsWith("image/")) {
+          setFormErrors((prev) => ({
+             ...prev,
+             images: `File ${file.name} is not an image.`,
+          }));
+          return false;
+       }
+       return true;
+    });
 
-    const newImages = [];
+    if (!validFiles.length) return;
 
-    for (const file of files) {
-      if (file.size > MAX_IMAGE_SIZE) {
-        setFormErrors((prev) => ({
-          ...prev,
-          images: `File ${file.name} is too large. Maximum size is 10MB.`,
-        }));
-        continue;
-      }
+    try {
+      // Set compression options
+      const options = {
+        maxSizeMB: 0.5, // 500KB
+        maxWidthOrHeight: 1280, // Generous standard width
+        useWebWorker: true,
+      };
 
-      if (!file.type.startsWith("image/")) {
-        setFormErrors((prev) => ({
-          ...prev,
-          images: `File ${file.name} is not an image.`,
-        }));
-        continue;
-      }
+      const compressedImages = await Promise.all(
+        validFiles.map(async (file) => {
+          try {
+             const compressedFile = await imageCompression(file, options);
+             // Create a new File object from the compressed Blob
+             const newFile = new File([compressedFile], file.name, {
+               type: compressedFile.type,
+             });
+             
+             return {
+                localUrl: URL.createObjectURL(newFile),
+                file: newFile,
+                cloudinaryUrl: null,
+                isExisting: false,
+             };
+          } catch (error) {
+             console.error("Compression failed for", file.name, error);
+             // Fallback to original if compression fails
+             return {
+                localUrl: URL.createObjectURL(file),
+                file: file,
+                cloudinaryUrl: null,
+                isExisting: false,
+             };
+          }
+        })
+      );
 
-      const localUrl = URL.createObjectURL(file);
-      newImages.push({
-        localUrl,
-        file,
-        cloudinaryUrl: null,
-      });
+      setFormData((prev) => ({
+        ...prev,
+        images: [...prev.images, ...compressedImages],
+      }));
+      setFormErrors((prev) => ({ ...prev, images: null }));
+    } catch (err) {
+      console.error("Overall compression error:", err);
     }
-
-    setFormData((prev) => ({
-      ...prev,
-      images: [...prev.images, ...newImages],
-    }));
-    setFormErrors((prev) => ({ ...prev, images: null }));
   };
 
   const removeImage = (index) => {
@@ -466,11 +538,11 @@ function AdminDashboard({ user, onLogout }) {
           <div className="flex items-center justify-between">
             <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-3">
               <img
-                src="https://res.cloudinary.com/dwcbcgccc/image/upload/v1740655534/image/ocguurf6c60hmpb6t1js.png"
+                src="https://www.jivasvastha.or.id/assets/logo-yayasan-D9ERjEam.svg"
                 alt="Logo"
-                className="w-10 h-10 object-contain"
+                className="h-10 object-contain"
               />
-              <span>Program Admin</span>
+              <span>Jiva Svasta Admin</span>
             </h1>
             <div className="flex items-center gap-3">
               <button
@@ -482,12 +554,12 @@ function AdminDashboard({ user, onLogout }) {
               >
                 <Plus className="w-5 h-5" />
                 <span className="hidden sm:inline font-medium">
-                  Add Program
+                  Tambah Artikel
                 </span>
               </button>
               <div className="flex items-center gap-2 px-3 py-1.5 bg-gray-100 rounded-lg">
                 <span className="text-sm text-gray-700 hidden sm:inline max-w-[120px] truncate">
-                  {user?.fullName || user?.username}
+                  {user?.email || "Admin"}
                 </span>
                 <button
                   onClick={onLogout}
@@ -509,7 +581,7 @@ function AdminDashboard({ user, onLogout }) {
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
             <input
               type="text"
-              placeholder="Search programs..."
+              placeholder="Cari artikel..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-12 pr-4 py-3 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent shadow-sm"
@@ -531,7 +603,7 @@ function AdminDashboard({ user, onLogout }) {
 
         {/* Programs Count */}
         <p className="text-gray-600 mb-4">
-          Showing {programs.length} of {totalCount} programs
+          Showing {programs.length} of {totalCount} artikel
         </p>
 
         {/* Programs List */}
@@ -544,7 +616,7 @@ function AdminDashboard({ user, onLogout }) {
             <div className="bg-gray-100 rounded-full w-16 h-16 flex items-center justify-center mx-auto mb-4">
               <FileText className="w-8 h-8 text-gray-400" />
             </div>
-            <p className="text-gray-600 mb-4">No programs found</p>
+            <p className="text-gray-600 mb-4">Tidak ada artikel ditemukan</p>
             <button
               onClick={() => {
                 resetForm();
@@ -552,7 +624,7 @@ function AdminDashboard({ user, onLogout }) {
               }}
               className="px-6 py-3 bg-blue-600 text-white rounded-xl hover:bg-blue-700 transition-colors"
             >
-              Create your first program
+              Buat artikel pertama Anda
             </button>
           </div>
         ) : (
@@ -577,7 +649,7 @@ function AdminDashboard({ user, onLogout }) {
             className="w-full mt-8 py-3 bg-white border border-gray-200 text-gray-700 rounded-xl hover:bg-gray-50 transition-colors flex items-center justify-center gap-2"
           >
             <ChevronRight className="w-5 h-5" />
-            Load more programs
+            Muat lebih banyak artikel
           </button>
         )}
       </main>
@@ -621,7 +693,7 @@ function AdminDashboard({ user, onLogout }) {
       {deleteConfirm && (
         <DeleteConfirmation
           program={deleteConfirm}
-          onConfirm={() => handleDelete(deleteConfirm.id)}
+          onConfirm={() => handleDelete(deleteConfirm)}
           onCancel={() => setDeleteConfirm(null)}
         />
       )}
@@ -733,7 +805,7 @@ function ProgramForm({
           {/* Header */}
           <div className="flex items-center justify-between p-6 border-b">
             <h2 className="text-xl font-bold text-gray-900">
-              {editingProgram ? "Edit Program" : "Create New Program"}
+              {editingProgram ? "Edit Artikel" : "Buat Artikel Baru"}
             </h2>
             <button
               onClick={onClose}
@@ -754,7 +826,7 @@ function ProgramForm({
                 onChange={(e) =>
                   setFormData((prev) => ({ ...prev, title: e.target.value }))
                 }
-                placeholder="Enter program title"
+                placeholder="Masukkan judul artikel"
                 className={inputClasses}
               />
               <div className="flex justify-end mt-1">
@@ -784,7 +856,7 @@ function ProgramForm({
                 onChange={(e) =>
                   setFormData((prev) => ({ ...prev, subtitle: e.target.value }))
                 }
-                placeholder="Enter program subtitle"
+                placeholder="Masukkan subjudul artikel"
                 className={inputClasses}
               />
               <div className="flex justify-end mt-1">
@@ -1122,7 +1194,7 @@ function DeleteConfirmation({ program, onConfirm, onCancel }) {
           </button>
           <button
             onClick={onConfirm}
-            className="px-4 py-2 bg-red-600 text-white rounded-lg font-medium hover:bg-red-700 transition-colors"
+            className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 font-medium"
           >
             Delete
           </button>

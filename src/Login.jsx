@@ -1,13 +1,12 @@
 import { useState } from "react";
-import { db } from "./lib/firebase";
-import { collection, query, where, getDocs } from "firebase/firestore";
-import bcrypt from "bcryptjs";
+import { auth } from "./lib/firebase";
+import { signInWithEmailAndPassword } from "firebase/auth";
 import { User, Lock, Loader2, AlertCircle } from "lucide-react";
 import "./App.css";
 
 export default function Login({ onLogin }) {
   const [credentials, setCredentials] = useState({
-    identifier: "",
+    email: "",
     password: "",
   });
   const [error, setError] = useState("");
@@ -19,53 +18,35 @@ export default function Login({ onLogin }) {
     setLoading(true);
 
     try {
-      const usersRef = collection(db, "Users");
-      const q = query(
-        usersRef,
-        where("username", "==", credentials.identifier),
-      );
-      const q2 = query(usersRef, where("email", "==", credentials.identifier));
-
-      const [usernameSnapshot, emailSnapshot] = await Promise.all([
-        getDocs(q),
-        getDocs(q2),
-      ]);
-
-      let userDoc = null;
-      if (!usernameSnapshot.empty) {
-        userDoc = usernameSnapshot.docs[0];
-      } else if (!emailSnapshot.empty) {
-        userDoc = emailSnapshot.docs[0];
-      }
-
-      if (!userDoc) {
-        setError("User not found");
-        setLoading(false);
-        return;
-      }
-
-      const userData = { id: userDoc.id, ...userDoc.data() };
-      const isValidPassword = await bcrypt.compare(
-        credentials.password,
-        userData.password,
+      // Authenticate using Firebase Auth
+      const userCredential = await signInWithEmailAndPassword(
+        auth,
+        credentials.email,
+        credentials.password
       );
 
-      if (!isValidPassword) {
-        setError("Invalid password");
-        setLoading(false);
-        return;
-      }
+      // Successfully signed in
+      const user = userCredential.user;
+      
+      // We no longer need to manually manage tokens in localStorage,
+      // Firebase auth state listener in App.jsx handles the session.
+      // We pass the user object up to App to clear the login screen immediately.
+      onLogin(user);
 
-      const { password, ...userWithoutPassword } = userData;
-      // Create a simple token (for demo purposes)
-      const token = btoa(JSON.stringify(userWithoutPassword));
-      localStorage.setItem("adminToken", token);
-      localStorage.setItem("adminUser", JSON.stringify(userWithoutPassword));
-
-      onLogin(userWithoutPassword);
     } catch (err) {
       console.error("Login error:", err);
-      setError("Login failed: " + err.message);
+      // Format Firebase error messages slightly better for the user
+      let errorMessage = "Login failed. Please check your credentials.";
+      if (err.code === "auth/invalid-credential" || err.code === "auth/user-not-found" || err.code === "auth/wrong-password") {
+         errorMessage = "Invalid email or password.";
+      } else if (err.code === "auth/too-many-requests") {
+         errorMessage = "Too many failed attempts. Please try again later.";
+      } else if (err.message) {
+         errorMessage = err.message;
+      }
+      
+      setError(errorMessage);
+    } finally {
       setLoading(false);
     }
   };
@@ -86,20 +67,20 @@ export default function Login({ onLogin }) {
         <form onSubmit={handleSubmit}>
           <div className="mb-6">
             <label className="block text-sm font-medium text-gray-700 mb-2">
-              Username or Email
+               Email
             </label>
             <div className="relative">
               <User className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
               <input
-                type="text"
-                value={credentials.identifier}
+                type="email"
+                value={credentials.email}
                 onChange={(e) =>
                   setCredentials((prev) => ({
                     ...prev,
-                    identifier: e.target.value,
+                    email: e.target.value,
                   }))
                 }
-                placeholder="Enter username or email"
+                placeholder="Enter email"
                 className="w-full pl-12 pr-4 py-3 bg-white border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 required
               />
@@ -154,3 +135,4 @@ export default function Login({ onLogin }) {
     </div>
   );
 }
+
